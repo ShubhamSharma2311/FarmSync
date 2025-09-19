@@ -2,18 +2,34 @@ import jwt from "jsonwebtoken";
 import { Request, Response, NextFunction } from "express";
 
 export interface AuthRequest extends Request {
-    farmerId? : string;
+    farmerId?: string;
+    user?: {
+        userId: string;
+        email: string;
+        role: string;
+    };
 }
 
-export function authenticateToken(req: AuthRequest, res: Response, next: NextFunction) {
-    const token = req.cookies.token;
+export async function authenticateToken(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    const token = req.cookies.token || req.headers.authorization?.replace('Bearer ', '');
     if (!token) {
-        return res.status(401).json({ message: "SignUp/SignIn again" });
+        res.status(401).json({ message: "SignUp/SignIn again" });
+        return;
     }
 
-    const decoded =  jwt.verify(token , process.env.JWT_SECRET || "default_secret") as {id : string};
-    req.farmerId = decoded.id;
-    next();
+    try {
+        const decoded =  jwt.verify(token, process.env.JWT_SECRET || "default_secret") as any;
+        req.farmerId = decoded.id;
+        req.user = {
+            userId: decoded.id || decoded.userId,
+            email: decoded.email,
+            role: decoded.role || 'farmer'
+        };
+        next();
+    } catch (error) {
+        res.status(401).json({ message: "Invalid token" });
+        return;
+    }
 }
 
 
