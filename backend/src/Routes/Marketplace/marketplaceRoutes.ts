@@ -6,6 +6,7 @@ import {
   getMSPData,
   getBulkMSPData,
   updateMSPData,
+  getMSPStatus,
   getFarmerListings,
   updateYieldListing,
   incrementContactCount,
@@ -24,9 +25,11 @@ router.get('/yield/farmer', authenticateToken, getFarmerListings);
 router.put('/yield/:id', authenticateToken, updateYieldListing);
 router.post('/yield/:id/contact', authenticateToken, incrementContactCount);
 
-// MSP data routes
+// MSP data routes  
+router.get('/msp/status', getMSPStatus);
 router.get('/msp', authenticateToken, getMSPData);
 router.get('/msp/bulk', authenticateToken, getBulkMSPData);
+router.get('/msp/crop/:cropName', authenticateToken, getMSPData);
 router.post('/msp/update', authenticateToken, updateMSPData);
 
 // Government API testing routes

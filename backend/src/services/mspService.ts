@@ -8,13 +8,13 @@ const OGD_BASE = process.env.DATASET_URL ?? "https://api.data.gov.in/resource";
 const GOVT_API_KEY = process.env.GOV_API_KEY || "579b464db66ec23bdd0000011ce0a4709ecc4b1972205302449efba8"; // Real working API key
 
 // REAL MSP APIs from Government
-const OGD_MSP_PRICE_RESOURCE_ID = "14389871-c2f4-4348-b4ca-b55391d4ea0b"; // Real MSP PRICES (₹/quintal)
+const OGD_MSP_PRICE_RESOURCE_ID = "4c1a1ae6-a6e0-49d9-86a5-773ea04fab52"; // Latest MSP PRICES 2014-15 to 2023-24 (₹/quintal)
 const OGD_PROCUREMENT_RESOURCE_ID = process.env.OGD_MSP_RESOURCE_ID || "ad11fb99-83d3-4c2d-a6f4-a07dd983f6ca"; // Procurement quantities
 
 console.log("🔧 OGD Configuration:");
 console.log(`📍 Base URL: ${OGD_BASE}`);
 console.log(`🔑 API Key: ${GOVT_API_KEY.slice(0, 10)}...${GOVT_API_KEY.slice(-10)}`);
-console.log(`� MSP Price API: ${OGD_MSP_PRICE_RESOURCE_ID}`);
+console.log(`💰 MSP Price API (2023-24): ${OGD_MSP_PRICE_RESOURCE_ID}`);
 console.log(`📊 Procurement API: ${OGD_PROCUREMENT_RESOURCE_ID}`);
 
 type OgdPage<T> = {
@@ -199,8 +199,9 @@ class MSPService {
         
         const cropName = record.commodity.toLowerCase();
         
-        // Get the most recent MSP price (2022-23 is latest available)
-        const latestPrice = record.minimum_support_prices__rs__per_quintal____2022_23 || 
+        // Get the most recent MSP price (2023-24 is latest available)
+        const latestPrice = record._rs__per_quintal____2023_24 ||
+                           record.minimum_support_prices__rs__per_quintal____2022_23 || 
                            record.minimum_support_prices__rs__per_quintal____2021_22 ||
                            record.minimum_support_prices__rs__per_quintal____2020_21 ||
                            record.minimum_support_prices__rs__per_quintal____2019_20;
@@ -211,11 +212,12 @@ class MSPService {
             price_2020_21: record.minimum_support_prices__rs__per_quintal____2020_21 || 0,
             price_2021_22: record.minimum_support_prices__rs__per_quintal____2021_22 || 0,
             price_2022_23: record.minimum_support_prices__rs__per_quintal____2022_23 || 0,
+            price_2023_24: record._rs__per_quintal____2023_24 || 0,
             latest_price: latestPrice,
-            commodity: record.commodity
+            commodity: record.commodity || record._commodity
           };
           
-          console.log(`💰 ${record.commodity}: ₹${latestPrice}/quintal (2022-23)`);
+          console.log(`💰 ${record.commodity || record._commodity}: ₹${latestPrice}/quintal (2023-24)`);
         }
       }
       
@@ -235,6 +237,125 @@ class MSPService {
         'rapeseed & mustard': { latest_price: 5450, commodity: 'RAPESEED & MUSTARD' },
         'safflower': { latest_price: 5650, commodity: 'SAFFLOWER' }
       };
+    }
+  }
+
+  // ---- NEW: Direct 2023-24 MSP Prices from OGD ----
+  private async fetchFromOGDMSPPrices(crop?: string): Promise<MspRecord[]> {
+    console.log(`🆕 Fetching from OGD MSP Prices 2023-24 API...`);
+    console.log(`🎯 MSP Price Resource ID: ${OGD_MSP_PRICE_RESOURCE_ID}`);
+    
+    if (!OGD_MSP_PRICE_RESOURCE_ID) {
+      console.warn("❌ OGD_MSP_PRICE_RESOURCE_ID not set; skipping OGD MSP Prices fetch.");
+      return [];
+    }
+
+    const filters: Record<string, string> = {};
+    if (crop) {
+      // Map common crop names to OGD crop names for 2023-24 dataset
+      const cropMapping: Record<string, string> = {
+        'bajra': 'BAJRA',
+        'rice': 'PADDY (COMMON)',
+        'wheat': 'WHEAT', 
+        'cotton': 'COTTON',
+        'soybean': 'SOYABEAN',
+        'soyabean': 'SOYABEAN',
+        'gram': 'GRAM',
+        'barley': 'BARLEY',
+        'mustard': 'RAPESEED & MUSTARD',
+        'rapeseed': 'RAPESEED & MUSTARD',
+        'jowar': 'JOWAR',
+        'maize': 'MAIZE',
+        'arhar': 'ARHAR (TUR)',
+        'tur': 'ARHAR (TUR)',
+        'moong': 'MOONG',
+        'urad': 'URAD',
+        'groundnut': 'GROUNDNUT',
+        'sunflower': 'SUNFLOWER SEED',
+        'sesame': 'SESAMUM',
+        'sesamum': 'SESAMUM'
+      };
+      
+      const mappedCrop = cropMapping[crop.toLowerCase()] || crop.toUpperCase();
+      console.log(`🔄 Crop mapping: "${crop}" -> "${mappedCrop}"`);
+      
+      // Try filtering on _commodity field (exact government field name)
+      filters["_commodity"] = mappedCrop;
+    }
+    
+    console.log(`🔍 API Filters:`, filters);
+
+    try {
+      const rows = await ogdFetchAll<any>(OGD_MSP_PRICE_RESOURCE_ID, {
+        pageSize: 50,
+        filters,
+        maxPages: 1,
+      });
+      
+      console.log(`✅ Successfully fetched ${rows.length} MSP records for 2023-24`);
+      if (rows.length > 0) {
+        console.log(`📄 Sample MSP record:`, JSON.stringify(rows[0], null, 2));
+      }
+      
+      if (crop && rows.length === 0) {
+        console.log(`⚠️ No records returned from API for crop filter: ${crop}`);
+        console.log(`🔄 Trying to fetch all data instead...`);
+        
+        // Fallback: fetch all data without filters
+        const allRows = await ogdFetchAll<any>(OGD_MSP_PRICE_RESOURCE_ID, {
+          pageSize: 50,
+          maxPages: 1,
+        });
+        console.log(`📊 All data fetched: ${allRows.length} records`);
+        
+        if (allRows.length > 0) {
+          rows.length = 0; // Clear the empty array
+          rows.push(...allRows); // Add all records for client-side filtering
+        }
+      }
+
+      // Map the API data with correct field names for 2023-24 MSP prices
+      const mappedData = rows.map((record: any) => ({
+        crop: record._commodity || record.commodity || 'Unknown',
+        commodity: record._commodity || record.commodity || 'Unknown',
+        crop_name: record._commodity || record.commodity || 'Unknown',
+        variety: record._variety || record.variety || 'General',
+        msp: parseFloat(record._rs__per_quintal____2023_24 || 0), // Ensure numeric conversion
+        price: parseFloat(record._rs__per_quintal____2023_24 || 0),
+        unit: 'per quintal',
+        season: record._season || record.season || '2023-24',
+        year: '2023-24',
+        source: 'ogd_msp_2023_24',
+        data_type: 'msp_prices'
+      }));
+
+      let validData = mappedData.filter(item => item.msp > 0);
+      
+      // If crop filter was specified, also filter client-side as fallback
+      if (crop && validData.length > 0) {
+        const cropLower = crop.toLowerCase();
+        const clientFiltered = validData.filter(item => {
+          const itemCrop = (item.crop || item.commodity || '').toLowerCase();
+          return itemCrop.includes(cropLower) || 
+                 cropLower.includes(itemCrop) ||
+                 itemCrop === cropLower;
+        });
+        
+        if (clientFiltered.length > 0) {
+          validData = clientFiltered;
+          console.log(`🎯 Client-side filtered to ${validData.length} records for crop: ${crop}`);
+        } else {
+          console.log(`⚠️ No matches found for crop: ${crop}. Available crops: ${validData.map(v => v.crop).slice(0, 5).join(', ')}...`);
+        }
+      }
+      
+      console.log(`💰 Found ${validData.length} crops with valid MSP prices for 2023-24`);
+      
+      return validData;
+      
+    } catch (error: any) {
+      console.error(`❌ Failed to fetch 2023-24 MSP prices:`, error.message);
+      return [];
     }
   }
 
@@ -494,7 +615,18 @@ class MSPService {
   async fetchComprehensiveMSPData(crop?: string, state?: string): Promise<any[]> {
     const out: any[] = [];
 
-    // 0) OGD MSP (primary)
+    // 0) OGD MSP Prices 2023-24 (primary - latest MSP data)
+    try {
+      const ogdMSP = await this.fetchFromOGDMSPPrices(crop);
+      if (ogdMSP.length) {
+        out.push(...ogdMSP);
+        console.log(`✅ Added ${ogdMSP.length} records from OGD MSP Prices 2023-24`);
+      }
+    } catch (e: any) {
+      console.warn("OGD MSP Prices 2023-24 fetch failed:", e.message);
+    }
+
+    // 1) OGD MSP Procurement (secondary - for historical data)
     try {
       const ogd = await this.fetchFromOGDMSP(crop, state);
       if (ogd.length) out.push(...ogd);
@@ -502,7 +634,7 @@ class MSPService {
       console.warn("OGD MSP fetch failed:", e.message);
     }
 
-    // 1) AgMarkNet (best‑effort)
+    // 2) AgMarkNet (best‑effort)
     try {
       const ag = await this.fetchFromAgMarkNet(crop, state);
       if (ag.length) out.push(...ag);
@@ -511,7 +643,7 @@ class MSPService {
       console.warn("AgMarkNet fetch failed:", e.message);
     }
 
-    // 2) eNAM (best‑effort)
+    // 3) eNAM (best‑effort)
     try {
       const en = await this.fetchFromENAM(crop, state);
       if (en.length) out.push(...en);
@@ -571,12 +703,22 @@ class MSPService {
 
   async getMSPData(crop?: string, state?: string, season?: string): Promise<any[]> {
     const cacheKey = `msp_comprehensive:${crop || "all"}:${state || "all"}:${season || "all"}`;
+    console.log(`🔑 Cache key: ${cacheKey}`);
+    
     try {
-      const cached = await redisClient.get(cacheKey);
-      if (cached) return JSON.parse(cached);
+      // Temporarily skip cache for debugging crop filtering
+      const cached = null; // await redisClient.get(cacheKey);
+      if (cached) {
+        console.log(`📦 Found cached data for key: ${cacheKey}`);
+        return JSON.parse(cached);
+      }
 
+      console.log(`🔍 No cache found, fetching fresh data for crop: ${crop}`);
       const raw = await this.fetchComprehensiveMSPData(crop, state);
+      console.log(`📊 Raw data fetched: ${raw.length} records`);
+      
       const processed = this.processMSPData(raw);
+      console.log(`⚙️ Processed data: ${processed.length} records`);
 
       let finalData = processed;
       if (season) {

@@ -124,28 +124,42 @@ export const getYieldListings = async (req: AuthRequest, res: Response): Promise
 
 export const getMSPData = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    // Get crop from URL params (for /crop/:cropName route) or query params (for general route)
+    const cropFromParams = req.params.cropName;
     const { crop, state, season } = req.query;
+    const targetCrop = cropFromParams || crop;
     
     console.log(`📊 Fetching real MSP data from Government API...`);
-    console.log(`🔍 Filters - Crop: ${crop}, State: ${state}, Season: ${season}`);
+    console.log(`🔍 Filters - Crop: ${targetCrop}, State: ${state}, Season: ${season}`);
+    console.log(`📍 Crop source: ${cropFromParams ? 'URL params' : 'query params'}`);
     
     // Use MSP service to get real government data
     const mspService = MSPService.getInstance();
     const mspData = await mspService.getMSPData(
-      crop as string, 
+      targetCrop as string, 
       state as string, 
       season as string
     );
 
     // Determine data source and message
-    let message = `Found ${mspData.length} MSP records from Government API`;
+    let message = targetCrop 
+      ? `Found ${mspData.length} MSP records for ${targetCrop} from Government API`
+      : `Found ${mspData.length} MSP records from Government API`;
     let dataInfo = '';
     
     if (mspData.length > 0) {
       const firstRecord = mspData[0];
       if (firstRecord.source === 'ogd_msp') {
-        message = `Found ${mspData.length} government procurement records from OGD (data.gov.in)`;
+        message = targetCrop 
+          ? `Found ${mspData.length} government procurement records for ${targetCrop} from OGD (data.gov.in)`
+          : `Found ${mspData.length} government procurement records from OGD (data.gov.in)`;
         dataInfo = 'Real government data showing MSP procurement quantities by crop and year from official operations.';
+      }
+      if (firstRecord.source === 'ogd_msp_2023_24') {
+        message = targetCrop 
+          ? `Found ${mspData.length} MSP price records for ${targetCrop} (2023-24 season)`
+          : `Found ${mspData.length} MSP price records (2023-24 season)`;
+        dataInfo = 'Real MSP prices from Government of India for 2023-24 season.';
       }
     }
 
@@ -244,6 +258,32 @@ export const updateMSPData = async (req: AuthRequest, res: Response): Promise<vo
       success: false,
       message: 'Error updating MSP data from Government API',
       error: process.env.NODE_ENV === 'development' ? (error as Error).message : undefined
+    });
+  }
+};
+
+// Get MSP service health status
+export const getMSPStatus = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    console.log('🔍 Checking MSP service status...');
+    
+    const mspService = MSPService.getInstance();
+    const status = await mspService.testGovernmentAPIConnectivity();
+    
+    res.json({
+      success: true,
+      message: 'MSP service status retrieved',
+      status: status.status,
+      details: status.details,
+      timestamp: new Date().toISOString()
+    });
+    
+  } catch (error: any) {
+    console.error('MSP status check error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to check MSP service status',
+      error: error.message
     });
   }
 };
