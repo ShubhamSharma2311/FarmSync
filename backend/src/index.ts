@@ -7,6 +7,7 @@ import AuthRouter from './Routes/AuthRoutes';
 import diseaseRoutes from './Routes/Disease/diseaseRoutes';
 import MarketplaceRoutes from './Routes/Marketplace/marketplaceRoutes';
 import chatRoutes from './Routes/Chat/chatRoutes';
+import recommendationRoutes from './Routes/Recommendation/recommendationRoutes';
 import { ConnectDB } from './db/db';
 import { connectRedis } from './config/redis';
 import SocketService from './socket/socketService';
@@ -36,6 +37,7 @@ app.use('/api/auth', AuthRouter);
 app.use('/api/disease', diseaseRoutes);
 app.use('/api/marketplace', MarketplaceRoutes);
 app.use('/api/chat', chatRoutes);
+app.use('/api/recommendation', recommendationRoutes);
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {
