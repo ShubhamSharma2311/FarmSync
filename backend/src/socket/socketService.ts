@@ -66,6 +66,24 @@ class SocketService {
         this.handleSendMessage(socket, data);
       });
 
+      // Handle typing indicators
+      socket.on('typing_start', (data) => {
+        this.handleTypingStart(socket, data);
+      });
+
+      socket.on('typing_stop', (data) => {
+        this.handleTypingStop(socket, data);
+      });
+
+      // Handle message status updates
+      socket.on('message_delivered', (data) => {
+        this.handleMessageDelivered(socket, data);
+      });
+
+      socket.on('message_read', (data) => {
+        this.handleMessageRead(socket, data);
+      });
+
       // Handle marketplace events
       socket.on('new_listing', (data) => {
         this.handleNewListing(socket, data);
@@ -226,6 +244,54 @@ class SocketService {
     console.log(`🤝 Buyer interest sent to farmer: ${farmerId}`);
   }
 
+  private handleTypingStart(socket: any, data: any): void {
+    const { chatRoomId } = data;
+    const roomId = `chat_${chatRoomId}`;
+    
+    socket.to(roomId).emit('user_typing', {
+      userId: socket.userId,
+      email: socket.email,
+      isTyping: true,
+      chatRoomId
+    });
+  }
+
+  private handleTypingStop(socket: any, data: any): void {
+    const { chatRoomId } = data;
+    const roomId = `chat_${chatRoomId}`;
+    
+    socket.to(roomId).emit('user_typing', {
+      userId: socket.userId,
+      email: socket.email,
+      isTyping: false,
+      chatRoomId
+    });
+  }
+
+  private handleMessageDelivered(socket: any, data: any): void {
+    const { messageId, chatRoomId } = data;
+    const roomId = `chat_${chatRoomId}`;
+    
+    socket.to(roomId).emit('message_status', {
+      messageId,
+      status: 'delivered',
+      userId: socket.userId,
+      timestamp: new Date().toISOString()
+    });
+  }
+
+  private handleMessageRead(socket: any, data: any): void {
+    const { messageId, chatRoomId } = data;
+    const roomId = `chat_${chatRoomId}`;
+    
+    socket.to(roomId).emit('message_status', {
+      messageId,
+      status: 'read',
+      userId: socket.userId,
+      timestamp: new Date().toISOString()
+    });
+  }
+
   private handleDisconnect(socket: any): void {
     const user = this.connectedUsers.get(socket.id);
     if (user) {
@@ -306,6 +372,27 @@ class SocketService {
 
   public getConnectedUsersByRole(role: string): SocketUser[] {
     return Array.from(this.connectedUsers.values()).filter(user => user.role === role);
+  }
+
+  // Send message to specific user
+  public sendMessageToUser(userId: string, event: string, data: any): void {
+    if (!this.io) return;
+    
+    this.io.to(`user_${userId}`).emit(event, data);
+  }
+
+  // Send notification to specific user
+  public sendNotificationToUser(userId: string, notification: any): void {
+    if (!this.io) return;
+    
+    this.io.to(`user_${userId}`).emit('notification', notification);
+  }
+
+  // Broadcast to specific chat room
+  public sendToChatRoom(chatRoomId: string, event: string, data: any): void {
+    if (!this.io) return;
+    
+    this.io.to(`chat_${chatRoomId}`).emit(event, data);
   }
 }
 

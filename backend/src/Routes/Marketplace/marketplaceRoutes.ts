@@ -10,6 +10,8 @@ import {
   getFarmerListings,
   updateYieldListing,
   incrementContactCount,
+  startChatWithFarmer,
+  getBuyerChats,
   testGovernmentAPIs
 } from '../../Controllers/Marketplace/marketplaceController';
 import { upload } from '../../config/multer';
@@ -24,6 +26,10 @@ router.get('/yield/:id', authenticateToken, viewYieldListing);
 router.get('/yield/farmer', authenticateToken, getFarmerListings);
 router.put('/yield/:id', authenticateToken, updateYieldListing);
 router.post('/yield/:id/contact', authenticateToken, incrementContactCount);
+
+// Chat integration routes - Simple "Contact Farmer" functionality  
+router.post('/yield/:id/chat', authenticateToken, startChatWithFarmer);
+router.get('/my-chats', authenticateToken, getBuyerChats); // Works for both buyers and farmers
 
 // MSP data routes  
 router.get('/msp/status', getMSPStatus);

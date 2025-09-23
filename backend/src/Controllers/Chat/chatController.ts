@@ -214,25 +214,61 @@ export const sendMessage = async (req: AuthRequest, res: Response): Promise<void
     chatRoom.lastMessageAt = new Date();
     await chatRoom.save();
 
+    // Handle file upload if image type
+    let fileUrl = null;
+    if (messageType === 'image' && req.file) {
+      fileUrl = `/uploads/${req.file.filename}`;
+      newMessage.metadata = {
+        ...newMessage.metadata,
+        fileName: req.file.filename,
+        fileSize: req.file.size
+      };
+      await newMessage.save(); // Update with file metadata
+    }
+
     // Store in Redis for real-time access
-    await redisClient.lPush(`chat_${chatRoomId}`, JSON.stringify({
+    const messageForRedis = {
       id: newMessage._id,
       senderId: userId,
-      senderName: req.user?.email,
+      senderName: req.user?.email || 'User',
       message,
       messageType,
-      metadata,
+      metadata: newMessage.metadata,
+      fileUrl,
       timestamp: newMessage.createdAt,
       chatRoomId
-    }));
+    };
+    
+    await redisClient.lPush(`chat_${chatRoomId}`, JSON.stringify(messageForRedis));
 
-    // Emit via Socket.IO
+    // Emit via Socket.IO to other participants
     const socketService = SocketService.getInstance();
+    const otherParticipantId = chatRoom.farmerId.toString() === userId ? 
+      chatRoom.consumerId.toString() : chatRoom.farmerId.toString();
+    
+    socketService.sendMessageToUser(otherParticipantId, 'new_message', {
+      ...messageForRedis,
+      chatRoom: {
+        id: chatRoom._id,
+        participants: [chatRoom.farmerId, chatRoom.consumerId]
+      }
+    });
+
+    // Send notification
+    socketService.sendNotificationToUser(otherParticipantId, {
+      type: 'new_message',
+      title: 'New Message',
+      body: messageType === 'text' ? message : `Sent a ${messageType}`,
+      data: { chatRoomId, senderId: userId }
+    });
     
     res.status(201).json({
       success: true,
       message: 'Message sent successfully',
-      data: newMessage
+      data: {
+        ...newMessage.toObject(),
+        fileUrl
+      }
     });
 
   } catch (error) {
@@ -277,6 +313,166 @@ export const sendOfferMessage = async (req: AuthRequest, res: Response): Promise
     res.status(500).json({
       success: false,
       message: 'Error sending offer message'
+    });
+  }
+};
+
+export const deleteMessage = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { messageId } = req.params;
+    const userId = req.user?.userId;
+
+    // Find and verify message ownership
+    const message = await Message.findOne({
+      _id: messageId,
+      senderId: userId
+    });
+
+    if (!message) {
+      res.status(404).json({
+        success: false,
+        message: 'Message not found or access denied'
+      });
+      return;
+    }
+
+    // Soft delete
+    message.isDeleted = true;
+    message.message = 'This message was deleted';
+    await message.save();
+
+    // Notify via Socket.IO
+    const socketService = SocketService.getInstance();
+    socketService.sendToChatRoom(message.chatRoomId.toString(), 'message_deleted', {
+      messageId,
+      deletedBy: userId,
+      timestamp: new Date().toISOString()
+    });
+
+    res.json({
+      success: true,
+      message: 'Message deleted successfully'
+    });
+
+  } catch (error) {
+    console.error('Delete message error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error deleting message'
+    });
+  }
+};
+
+export const editMessage = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { messageId } = req.params;
+    const { message: newMessage } = req.body;
+    const userId = req.user?.userId;
+
+    // Find and verify message ownership
+    const message = await Message.findOne({
+      _id: messageId,
+      senderId: userId,
+      isDeleted: false
+    });
+
+    if (!message) {
+      res.status(404).json({
+        success: false,
+        message: 'Message not found or access denied'
+      });
+      return;
+    }
+
+    // Update message
+    message.message = newMessage;
+    await message.save();
+
+    // Notify via Socket.IO
+    const socketService = SocketService.getInstance();
+    socketService.sendToChatRoom(message.chatRoomId.toString(), 'message_edited', {
+      messageId,
+      newMessage,
+      editedBy: userId,
+      timestamp: new Date().toISOString()
+    });
+
+    res.json({
+      success: true,
+      message: 'Message edited successfully',
+      data: message
+    });
+
+  } catch (error) {
+    console.error('Edit message error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error editing message'
+    });
+  }
+};
+
+export const markMessagesAsRead = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { chatRoomId } = req.params;
+    const userId = req.user?.userId;
+
+    // Verify access to chat room
+    const chatRoom = await ChatRoom.findOne({
+      _id: chatRoomId,
+      $or: [
+        { farmerId: userId },
+        { consumerId: userId }
+      ]
+    });
+
+    if (!chatRoom) {
+      res.status(403).json({
+        success: false,
+        message: 'Access denied to this chat room'
+      });
+      return;
+    }
+
+    // Mark unread messages as read
+    const result = await Message.updateMany(
+      {
+        chatRoomId,
+        senderId: { $ne: userId },
+        'readBy.userId': { $ne: userId }
+      },
+      {
+        $push: {
+          readBy: {
+            userId,
+            readAt: new Date()
+          }
+        }
+      }
+    );
+
+    // Notify sender via Socket.IO
+    const socketService = SocketService.getInstance();
+    const otherParticipantId = chatRoom.farmerId.toString() === userId ? 
+      chatRoom.consumerId.toString() : chatRoom.farmerId.toString();
+
+    socketService.sendMessageToUser(otherParticipantId, 'messages_read', {
+      chatRoomId,
+      readBy: userId,
+      timestamp: new Date().toISOString(),
+      count: result.modifiedCount
+    });
+
+    res.json({
+      success: true,
+      message: `${result.modifiedCount} messages marked as read`
+    });
+
+  } catch (error) {
+    console.error('Mark messages as read error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error marking messages as read'
     });
   }
 };

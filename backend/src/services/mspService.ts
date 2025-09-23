@@ -283,22 +283,20 @@ class MSPService {
 
       let validData = mappedData.filter(item => item.msp > 0);
       
-      // Client-side filtering (since API filtering doesn't work reliably)
+      // Client-side filtering for specific crops
       if (crop && validData.length > 0) {
         const cropLower = crop.toLowerCase();
-        console.log(`🔍 Filtering ${validData.length} records for crop: "${crop}"`);
         
-        // Enhanced crop matching with multiple strategies
         const clientFiltered = validData.filter(item => {
           const itemCrop = (item.crop || item.commodity || '').toLowerCase();
           
-          // Strategy 1: Exact match
+          // Exact match
           if (itemCrop === cropLower) return true;
           
-          // Strategy 2: Contains match
+          // Contains match
           if (itemCrop.includes(cropLower) || cropLower.includes(itemCrop)) return true;
           
-          // Strategy 3: Handle common variations
+          // Handle common variations
           const variations: Record<string, string[]> = {
             'jowar': ['jowar', 'sorghum'],
             'bajra': ['bajra', 'pearl millet'],
@@ -324,15 +322,8 @@ class MSPService {
         
         if (clientFiltered.length > 0) {
           validData = clientFiltered;
-          console.log(`🎯 Client-side filtered to ${validData.length} records for crop: ${crop}`);
-          console.log(`📋 Found crops: ${clientFiltered.map(v => v.crop).join(', ')}`);
-        } else {
-          console.log(`⚠️ No matches found for crop: ${crop}`);
-          console.log(`📋 Available crops: ${validData.map(v => v.crop).slice(0, 10).join(', ')}...`);
         }
       }
-      
-      console.log(`💰 Found ${validData.length} crops with valid MSP prices for 2023-24`);
       
       return validData;
       
@@ -598,28 +589,24 @@ class MSPService {
   async fetchComprehensiveMSPData(crop?: string, state?: string): Promise<any[]> {
     const out: any[] = [];
 
-    // ONLY fetch OGD MSP Prices 2023-24 (fastest and most reliable)
+    // Fetch OGD MSP Prices 2023-24 (primary source)
     try {
       const ogdMSP = await this.fetchFromOGDMSPPrices(crop);
       if (ogdMSP.length) {
         out.push(...ogdMSP);
-        console.log(`✅ Added ${ogdMSP.length} records from OGD MSP Prices 2023-24`);
-        return out; // Return immediately if we have MSP data
+        return out;
       }
     } catch (e: any) {
-      console.warn("OGD MSP Prices 2023-24 fetch failed:", e.message);
+      console.warn("MSP fetch failed:", e.message);
     }
 
-    // Skip slow APIs - only use fast MSP data
-    console.log(`⚡ Using only OGD MSP 2023-24 data for better performance`);
-
-    // Fallback: Only if MSP data completely fails, try one more source
+    // Fallback source
     if (out.length === 0) {
       try {
         const ogd = await this.fetchFromOGDMSP(crop, state);
         if (ogd.length) out.push(...ogd);
       } catch (e: any) {
-        console.warn("OGD MSP backup fetch failed:", e.message);
+        console.warn("MSP backup fetch failed:", e.message);
       }
     }
 
@@ -675,62 +662,36 @@ class MSPService {
 
   async getMSPData(crop?: string, state?: string, season?: string): Promise<any[]> {
     const cacheKey = `msp_comprehensive:${crop || "all"}:${state || "all"}:${season || "all"}`;
-    console.log(`🔑 Cache key: ${cacheKey}`);
     
     try {
-      // TEMPORARILY SKIP CACHE for debugging - force fresh data
-      console.log(`🚫 Skipping cache for debugging - forcing fresh fetch`);
-      
-      // Clear old cache entries
-      this.memoryCache.delete(cacheKey);
-      await redisClient.del(cacheKey);
-
-      // // Check memory cache first (fastest)
-      // const memCache = this.memoryCache.get(cacheKey);
-      // if (memCache && (Date.now() - memCache.timestamp) < 300000) { // 5 minutes
-      //   console.log(`⚡ Found in-memory cache for: ${cacheKey}`);
-      //   return memCache.data;
-      // }
-
-      // // Check Redis cache 
-      // const cached = await redisClient.get(cacheKey);
-      // if (cached) {
-      //   console.log(`📦 Found Redis cached data for key: ${cacheKey}`);
-      //   const data = JSON.parse(cached);
-      //   this.memoryCache.set(cacheKey, { data, timestamp: Date.now() });
-      //   return data;
-      // }
-
-      console.log(`🔍 Fetching fresh data for crop: ${crop}`);
-      const raw = await this.fetchComprehensiveMSPData(crop, state);
-      console.log(`📊 Raw data fetched: ${raw.length} records`);
-      
-      if (raw.length === 0) {
-        console.log(`❌ No raw data received from API - check government API status`);
-        return [];
+      // Check memory cache first (fastest)
+      const memCache = this.memoryCache.get(cacheKey);
+      if (memCache && (Date.now() - memCache.timestamp) < 300000) { // 5 minutes
+        return memCache.data;
       }
+
+      // Check Redis cache 
+      const cached = await redisClient.get(cacheKey);
+      if (cached) {
+        const data = JSON.parse(cached);
+        this.memoryCache.set(cacheKey, { data, timestamp: Date.now() });
+        return data;
+      }
+
+      const raw = await this.fetchComprehensiveMSPData(crop, state);
+      if (raw.length === 0) return [];
       
       const processed = this.processMSPData(raw);
-      console.log(`⚙️ Processed data: ${processed.length} records`);
 
       let finalData = processed;
       if (season) {
-        const beforeFilter = finalData.length;
         finalData = processed.filter(
           (x) => x.season && x.season.toLowerCase().includes(season.toLowerCase())
         );
-        console.log(`🗓️ Season filter: ${beforeFilter} -> ${finalData.length} records`);
       }
 
-      console.log(`✅ Final data to return: ${finalData.length} records`);
-      if (finalData.length > 0) {
-        console.log(`📄 Sample final record:`, finalData[0]);
-      }
-
-      // Cache for 2 hours for better performance (MSP data doesn't change frequently)
+      // Cache for 2 hours for better performance
       await redisClient.setEx(cacheKey, 7200, JSON.stringify(finalData));
-      
-      // Also cache in memory for super fast access
       this.memoryCache.set(cacheKey, { data: finalData, timestamp: Date.now() });
       
       return finalData;

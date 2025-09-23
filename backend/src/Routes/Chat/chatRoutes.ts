@@ -5,6 +5,9 @@ import {
   getChatMessages,
   sendMessage,
   sendOfferMessage,
+  deleteMessage,
+  editMessage,
+  markMessagesAsRead,
   getChatHistory
 } from '../../Controllers/Chat/chatController';
 import { authenticateToken, AuthRequest } from '../../middlewares/Authmiddleware';
@@ -20,6 +23,9 @@ router.get('/rooms', authenticateToken, getChatRooms);
 router.get('/room/:chatRoomId/messages', authenticateToken, getChatMessages);
 router.post('/room/:chatRoomId/message', authenticateToken, upload.single('image'), sendMessage);
 router.post('/room/:chatRoomId/offer', authenticateToken, sendOfferMessage);
+router.delete('/message/:messageId', authenticateToken, deleteMessage);
+router.put('/message/:messageId', authenticateToken, editMessage);
+router.post('/room/:chatRoomId/read', authenticateToken, markMessagesAsRead);
 router.get('/room/:chatRoomId/history', authenticateToken, getChatHistory);
 
 export default router;
