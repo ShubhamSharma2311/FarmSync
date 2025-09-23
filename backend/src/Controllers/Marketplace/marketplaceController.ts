@@ -1,9 +1,11 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
+import { AuthRequest } from '../../middlewares/Authmiddleware';
 import YieldListing from '../../models/Marketplace/YieldListing';
 import MSPData from '../../models/Marketplace/MSPData';
 import { redisClient } from '../../config/redis';
+import MSPService from '../../services/mspService';
 
-export const createYieldListing = async (req: Request, res: Response): Promise<void> => {
+export const createYieldListing = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const farmerId = req.user?.userId;
     const listingData = {
@@ -30,37 +32,69 @@ export const createYieldListing = async (req: Request, res: Response): Promise<v
   }
 };
 
-export const getYieldListings = async (req: Request, res: Response): Promise<void> => {
+export const getYieldListings = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { 
       page = 1, 
       limit = 10, 
       crop, 
-      location, 
+      state,
+      district,
       minPrice, 
       maxPrice, 
       quality,
-      organic 
+      organic,
+      sortBy = 'createdAt',
+      sortOrder = 'desc'
     } = req.query;
+
+    console.log(`📋 Fetching yield listings with filters:`, { crop, state, district, minPrice, maxPrice, quality, organic });
 
     const filter: any = { status: 'available' };
     
-    if (crop) filter.cropName = new RegExp(crop as string, 'i');
+    // Crop filter
+    if (crop) {
+      filter.cropName = new RegExp(crop as string, 'i');
+    }
+    
+    // Location filters
+    if (state) {
+      filter['location.state'] = new RegExp(state as string, 'i');
+    }
+    if (district) {
+      filter['location.district'] = new RegExp(district as string, 'i');
+    }
+    
+    // Price range filter
     if (minPrice || maxPrice) {
       filter.pricePerUnit = {};
       if (minPrice) filter.pricePerUnit.$gte = Number(minPrice);
       if (maxPrice) filter.pricePerUnit.$lte = Number(maxPrice);
     }
+    
+    // Quality filters
     if (quality) filter.quality = quality;
     if (organic === 'true') filter.organicCertified = true;
 
+    // Sorting
+    const sort: any = {};
+    if (sortBy === 'price') {
+      sort.pricePerUnit = sortOrder === 'asc' ? 1 : -1;
+    } else if (sortBy === 'quantity') {
+      sort.quantity = sortOrder === 'asc' ? 1 : -1;
+    } else {
+      sort.createdAt = sortOrder === 'asc' ? 1 : -1;
+    }
+
     const listings = await YieldListing.find(filter)
-      .populate('farmerId', 'name phone location')
-      .sort({ createdAt: -1 })
+      .populate('farmerId', 'name phone email')
+      .sort(sort)
       .limit(Number(limit))
       .skip((Number(page) - 1) * Number(limit));
 
     const total = await YieldListing.countDocuments(filter);
+
+    console.log(`✅ Found ${listings.length} listings out of ${total} total`);
 
     res.json({
       success: true,
@@ -71,60 +105,152 @@ export const getYieldListings = async (req: Request, res: Response): Promise<voi
           limit: Number(limit),
           total,
           pages: Math.ceil(total / Number(limit))
+        },
+        filters: {
+          crop, state, district, minPrice, maxPrice, quality, organic
         }
       }
     });
 
   } catch (error) {
-    console.error('Get yield listings error:', error);
+    console.error('❌ Get yield listings error:', error);
     res.status(500).json({
       success: false,
-      message: 'Error fetching yield listings'
+      message: 'Error fetching yield listings',
+      error: process.env.NODE_ENV === 'development' ? (error as Error).message : undefined
     });
   }
 };
 
-export const getMSPData = async (req: Request, res: Response): Promise<void> => {
+export const getMSPData = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { crop } = req.query;
+    const { crop, state, season } = req.query;
     
-    // Basic MSP data for common crops (for demo purposes)
-    const basicMSPData = [
-      { cropName: 'wheat', mspPrice: 2015, marketPrice: 2100, unit: 'quintal', state: 'all' },
-      { cropName: 'rice', mspPrice: 1940, marketPrice: 2050, unit: 'quintal', state: 'all' },
-      { cropName: 'cotton', mspPrice: 5726, marketPrice: 5900, unit: 'quintal', state: 'all' },
-      { cropName: 'sugarcane', mspPrice: 290, marketPrice: 320, unit: 'quintal', state: 'all' },
-      { cropName: 'maize', mspPrice: 1870, marketPrice: 1950, unit: 'quintal', state: 'all' },
-      { cropName: 'soybean', mspPrice: 4300, marketPrice: 4450, unit: 'quintal', state: 'all' }
-    ];
+    console.log(`📊 Fetching real MSP data from Government API...`);
+    console.log(`🔍 Filters - Crop: ${crop}, State: ${state}, Season: ${season}`);
+    
+    // Use MSP service to get real government data
+    const mspService = MSPService.getInstance();
+    const mspData = await mspService.getMSPData(
+      crop as string, 
+      state as string, 
+      season as string
+    );
 
-    let mspData = basicMSPData;
+    // Determine data source and message
+    let message = `Found ${mspData.length} MSP records from Government API`;
+    let dataInfo = '';
     
-    // Filter by crop if specified
-    if (crop) {
-      mspData = basicMSPData.filter(item => 
-        item.cropName.toLowerCase().includes((crop as string).toLowerCase())
-      );
+    if (mspData.length > 0) {
+      const firstRecord = mspData[0];
+      if (firstRecord.source === 'ogd_msp') {
+        message = `Found ${mspData.length} government procurement records from OGD (data.gov.in)`;
+        dataInfo = 'Real government data showing MSP procurement quantities by crop and year from official operations.';
+      }
     }
 
     res.json({
       success: true,
       data: mspData,
-      source: 'reference_data'
+      message,
+      dataInfo,
+      filters: { crop, state, season },
+      source: mspData.length > 0 ? mspData[0].source || 'government_api' : 'no_data',
+      timestamp: new Date().toISOString()
     });
 
   } catch (error) {
-    console.error('Get MSP data error:', error);
+    console.error('❌ Get MSP data error:', error);
     res.status(500).json({
       success: false,
-      message: 'Error fetching MSP data'
+      message: 'Error fetching MSP data from Government API',
+      error: process.env.NODE_ENV === 'development' ? (error as Error).message : undefined
+    });
+  }
+};
+
+export const getBulkMSPData = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    console.log('🚀 Bulk MSP data request - fetching comprehensive dataset...');
+    
+    const mspService = MSPService.getInstance();
+    const bulkData = await mspService.getBulkMSPData();
+    
+    // Group data by different categories for better insights
+    const stats = {
+      totalRecords: bulkData.length,
+      uniqueCrops: [...new Set(bulkData.map(d => d.cropName))].length,
+      uniqueStates: [...new Set(bulkData.map(d => d.state))].length,
+      avgMSPPrice: Math.round(bulkData.reduce((sum, d) => sum + (d.mspPrice || 0), 0) / bulkData.length),
+      cropBreakdown: bulkData.reduce((acc, d) => {
+        acc[d.cropName] = (acc[d.cropName] || 0) + 1;
+        return acc;
+      }, {} as Record<string, number>),
+      stateBreakdown: bulkData.reduce((acc, d) => {
+        acc[d.state] = (acc[d.state] || 0) + 1;
+        return acc;
+      }, {} as Record<string, number>)
+    };
+
+    res.json({
+      success: true,
+      data: bulkData,
+      statistics: stats,
+      message: `Retrieved comprehensive MSP dataset with ${bulkData.length} records`,
+      source: 'comprehensive_government_sources',
+      timestamp: new Date().toISOString(),
+      dataInfo: {
+        crops: Object.keys(stats.cropBreakdown).sort(),
+        states: Object.keys(stats.stateBreakdown).sort(),
+        priceRange: {
+          min: Math.min(...bulkData.map(d => d.mspPrice || 0)),
+          max: Math.max(...bulkData.map(d => d.mspPrice || 0)),
+          avg: stats.avgMSPPrice
+        }
+      }
+    });
+
+  } catch (error) {
+    console.error('❌ Get bulk MSP data error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching bulk MSP data',
+      error: process.env.NODE_ENV === 'development' ? (error as Error).message : undefined
+    });
+  }
+};
+
+export const updateMSPData = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    console.log('🔄 Manual MSP data update requested from Government API');
+    
+    // Use MSP service to update database with fresh government data
+    const mspService = MSPService.getInstance();
+    const result = await mspService.updateMSPDatabase();
+    
+    res.json({
+      success: true,
+      message: 'MSP data updated successfully from Government API',
+      data: {
+        updated: result.updated,
+        errors: result.errors,
+        timestamp: new Date().toISOString()
+      }
+    });
+
+  } catch (error) {
+    console.error('❌ Update MSP data error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error updating MSP data from Government API',
+      error: process.env.NODE_ENV === 'development' ? (error as Error).message : undefined
     });
   }
 };
 
 // Removed updateMSPData and getCropPriceTrends for simplicity
 
-export const getFarmerListings = async (req: Request, res: Response): Promise<void> => {
+export const getFarmerListings = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const farmerId = req.user?.userId;
     
@@ -145,7 +271,7 @@ export const getFarmerListings = async (req: Request, res: Response): Promise<vo
   }
 };
 
-export const updateYieldListing = async (req: Request, res: Response): Promise<void> => {
+export const updateYieldListing = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
     const farmerId = req.user?.userId;
@@ -178,4 +304,104 @@ export const updateYieldListing = async (req: Request, res: Response): Promise<v
   }
 };
 
-// Removed transaction functionality - farmers and consumers communicate via chat to settle deals
+export const viewYieldListing = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const userId = req.user?.userId;
+
+    console.log(`👀 User ${userId} viewing listing ${id}`);
+
+    const listing = await YieldListing.findById(id)
+      .populate('farmerId', 'name phone email location');
+
+    if (!listing) {
+      res.status(404).json({
+        success: false,
+        message: 'Yield listing not found'
+      });
+      return;
+    }
+
+    // Increment view count (only if not the owner)
+    if (listing.farmerId.toString() !== userId) {
+      listing.views += 1;
+      await listing.save();
+    }
+
+    res.json({
+      success: true,
+      data: listing
+    });
+
+  } catch (error) {
+    console.error('❌ Get yield listing details error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching listing details',
+      error: process.env.NODE_ENV === 'development' ? (error as Error).message : undefined
+    });
+  }
+};
+
+export const incrementContactCount = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const userId = req.user?.userId;
+
+    console.log(`📞 User ${userId} contacted farmer for listing ${id}`);
+
+    const listing = await YieldListing.findById(id);
+
+    if (!listing) {
+      res.status(404).json({
+        success: false,
+        message: 'Yield listing not found'
+      });
+      return;
+    }
+
+    // Increment contact count (only if not the owner)
+    if (listing.farmerId.toString() !== userId) {
+      listing.contactCount += 1;
+      await listing.save();
+    }
+
+    res.json({
+      success: true,
+      message: 'Contact recorded successfully'
+    });
+
+  } catch (error) {
+    console.error('❌ Increment contact count error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error recording contact',
+      error: process.env.NODE_ENV === 'development' ? (error as Error).message : undefined
+    });
+  }
+};
+
+// Test Government API Connectivity
+export const testGovernmentAPIs = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    console.log('🔍 Testing Government API Connectivity...');
+    
+    const mspService = MSPService.getInstance();
+    const connectivityTest = await mspService.testGovernmentAPIConnectivity();
+    
+    res.json({
+      success: true,
+      message: 'Government API connectivity test completed',
+      data: connectivityTest,
+      timestamp: new Date().toISOString()
+    });
+
+  } catch (error) {
+    console.error('❌ Government API test error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error testing government APIs',
+      error: process.env.NODE_ENV === 'development' ? (error as Error).message : undefined
+    });
+  }
+};

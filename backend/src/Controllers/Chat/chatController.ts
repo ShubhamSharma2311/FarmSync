@@ -1,10 +1,11 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
+import { AuthRequest } from '../../middlewares/Authmiddleware';
 import ChatRoom from '../../models/Chat/ChatRoom';
 import Message from '../../models/Chat/Message';
 import { redisClient } from '../../config/redis';
 import SocketService from '../../socket/socketService';
 
-export const createChatRoom = async (req: Request, res: Response): Promise<void> => {
+export const createChatRoom = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { participantId, listingId } = req.body;
     const currentUserId = req.user?.userId;
@@ -53,7 +54,7 @@ export const createChatRoom = async (req: Request, res: Response): Promise<void>
   }
 };
 
-export const getChatRooms = async (req: Request, res: Response): Promise<void> => {
+export const getChatRooms = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const userId = req.user?.userId;
     
@@ -99,7 +100,7 @@ export const getChatRooms = async (req: Request, res: Response): Promise<void> =
   }
 };
 
-export const getChatMessages = async (req: Request, res: Response): Promise<void> => {
+export const getChatMessages = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { chatRoomId } = req.params;
     const { page = 1, limit = 50 } = req.query;
@@ -170,7 +171,7 @@ export const getChatMessages = async (req: Request, res: Response): Promise<void
   }
 };
 
-export const sendMessage = async (req: Request, res: Response): Promise<void> => {
+export const sendMessage = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { chatRoomId } = req.params;
     const { message, messageType = 'text', metadata } = req.body;
@@ -243,7 +244,7 @@ export const sendMessage = async (req: Request, res: Response): Promise<void> =>
   }
 };
 
-export const sendOfferMessage = async (req: Request, res: Response): Promise<void> => {
+export const sendOfferMessage = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { chatRoomId } = req.params;
     const { quantity, pricePerUnit, message: offerMessage } = req.body;
@@ -263,9 +264,13 @@ export const sendOfferMessage = async (req: Request, res: Response): Promise<voi
       }
     };
 
-    // Use existing sendMessage logic
-    req.body = offerData;
-    await sendMessage(req, res);
+    // Create a new request object with the offer data
+    const modifiedReq = {
+      ...req,
+      body: offerData
+    } as AuthRequest;
+    
+    await sendMessage(modifiedReq, res);
 
   } catch (error) {
     console.error('Send offer message error:', error);
@@ -276,7 +281,7 @@ export const sendOfferMessage = async (req: Request, res: Response): Promise<voi
   }
 };
 
-export const getChatHistory = async (req: Request, res: Response): Promise<void> => {
+export const getChatHistory = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { chatRoomId } = req.params;
     const userId = req.user?.userId;
