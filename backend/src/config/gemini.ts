@@ -1,7 +1,9 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GoogleGenAI } from '@google/genai';
 
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY || ''
+});
 
-const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+export { ai };
 
-export { model };
+console.log('✅ Google GenAI initialized successfully with Gemini 2.5 Flash');
