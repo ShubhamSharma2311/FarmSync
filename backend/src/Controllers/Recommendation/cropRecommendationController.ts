@@ -8,6 +8,103 @@ interface CropRecommendationRequest extends AuthRequest {
   };
 }
 
+// Regional context database for location-specific recommendations
+const getRegionalContext = (region: string, soilType: string) => {
+  const regionLower = region.toLowerCase();
+  
+  // Rajasthan districts with specific data
+  if (regionLower.includes('sikar')) {
+    return {
+      rainfall: '400-500mm (erratic, July-September)',
+      irrigation: 'Groundwater dependent, tube wells common',
+      markets: 'Sikar mandi, Fatehpur, Jaipur (150km)',
+      successfulCrops: 'Bajra, Guar, Mustard, Jeera, Chana, Fodder crops',
+      kharifCrops: ['Bajra (Pearl Millet)', 'Guar (Cluster Bean)', 'Moong (Green Gram)'],
+      rabiCrops: ['Mustard', 'Chana (Chickpea)', 'Jeera (Cumin)'],
+      zaidCrops: ['Fodder Sorghum', 'Summer Moong', 'Kakri (Long Melon)'],
+      waterNeed: 'Low to medium (drought-resistant crops preferred)'
+    };
+  }
+  
+  if (regionLower.includes('nagaur')) {
+    return {
+      rainfall: '300-400mm (very low, concentrated in monsoon)',
+      irrigation: 'Canal irrigation from IGNP, some groundwater',
+      markets: 'Nagaur spice market (largest jeera market), Jodhpur',
+      successfulCrops: 'Jeera, Methi, Bajra, Moth, Til, Isabgol',
+      kharifCrops: ['Moth (Matki)', 'Til (Sesame)', 'Bajra (local varieties)'],
+      rabiCrops: ['Jeera (Cumin)', 'Methi (Fenugreek)', 'Isabgol (Psyllium)'],
+      zaidCrops: ['Fodder Sorghum (with irrigation)', 'Summer Moong (limited areas)', 'Goat farming/Land preparation'],
+      waterNeed: 'Very low (extreme drought-resistant only)'
+    };
+  }
+  
+  if (regionLower.includes('jaisalmer')) {
+    return {
+      rainfall: '150-250mm (extremely low, unreliable)',
+      irrigation: 'IGNP canal system, limited groundwater',
+      markets: 'Jaisalmer, Jodhpur (285km), tourism-based local sales',
+      successfulCrops: 'Moth, Bajra, Guar, Desert fruits, Aloe vera',
+      kharifCrops: ['Moth (Matki)', 'Guar (drought variety)', 'Desert grass'],
+      rabiCrops: ['Mustard (limited)', 'Barley', 'Desert vegetables'],
+      zaidCrops: ['Aloe Vera cultivation', 'Camel/Goat farming', 'Kitchen gardens (drip irrigation)'],
+      waterNeed: 'Extremely low (only desert-adapted crops)'
+    };
+  }
+  
+  if (regionLower.includes('jodhpur')) {
+    return {
+      rainfall: '350-450mm (monsoon dependent)',
+      irrigation: 'IGNP canal, tube wells, check dams',
+      markets: 'Jodhpur (major commercial hub), export facilities',
+      successfulCrops: 'Bajra, Guar, Chili, Onion, Pomegranate, Ber',
+      kharifCrops: ['Bajra (hybrid varieties)', 'Guar', 'Chili'],
+      rabiCrops: ['Onion', 'Mustard', 'Cumin'],
+      zaidCrops: ['Pomegranate', 'Ber fruit', 'Summer vegetables'],
+      waterNeed: 'Medium (commercial crop focus)'
+    };
+  }
+  
+  if (regionLower.includes('bikaner')) {
+    return {
+      rainfall: '250-350mm (very low, erratic)',
+      irrigation: 'IGNP canal primary source, some groundwater',
+      markets: 'Bikaner, Delhi via NH-15, export potential',
+      successfulCrops: 'Mustard, Gram, Moth, Groundnut, Camel farming',
+      kharifCrops: ['Groundnut', 'Moth (Matki)', 'Bajra'],
+      rabiCrops: ['Mustard', 'Gram', 'Wheat (irrigated)'],
+      zaidCrops: ['Groundnut (summer)', 'Fodder', 'Camel feed crops'],
+      waterNeed: 'Low to medium (canal irrigation advantage)'
+    };
+  }
+  
+  // Default for other Rajasthan regions
+  if (regionLower.includes('rajasthan')) {
+    return {
+      rainfall: '300-600mm (monsoon dependent)',
+      irrigation: 'Mixed - canals, tube wells, tanks',
+      markets: 'Regional mandis, Jaipur, Delhi connectivity',
+      successfulCrops: 'Bajra, Jowar, Maize, Cotton, Mustard, Gram',
+      kharifCrops: ['Bajra', 'Jowar (Sorghum)', 'Maize'],
+      rabiCrops: ['Mustard', 'Gram', 'Wheat'],
+      zaidCrops: ['Fodder', 'Vegetables', 'Groundnut'],
+      waterNeed: 'Medium (depends on irrigation access)'
+    };
+  }
+  
+  // Default for other regions
+  return {
+    rainfall: 'Region-specific data needed',
+    irrigation: 'Local irrigation systems',
+    markets: 'Regional markets',
+    successfulCrops: 'Traditional crops of the region',
+    kharifCrops: ['Regional Crop 1', 'Regional Crop 2', 'Regional Crop 3'],
+    rabiCrops: ['Regional Crop 4', 'Regional Crop 5', 'Regional Crop 6'],
+    zaidCrops: ['Regional Crop 7', 'Regional Crop 8', 'Regional Crop 9'],
+    waterNeed: 'Based on local water availability'
+  };
+};
+
 // Simple crop recommendation - matches your Python Flask version
 const getCropRecommendation = async (req: CropRecommendationRequest, res: Response) => {
   try {
@@ -28,75 +125,83 @@ const getCropRecommendation = async (req: CropRecommendationRequest, res: Respon
       });
     }
 
-    // Enhanced location-specific prompt for realistic recommendations
-    const marketTrendsPrompt = `You are an expert agricultural consultant for ${region}. Generate location-specific crop recommendations considering the unique climate, rainfall, market access, and agricultural practices of ${region}.
+    // Location-specific prompt with actual regional data
+    const locationSpecificData = getRegionalContext(region, soil_type);
+    
+    const marketTrendsPrompt = `You are an agricultural expert for ${region}. Provide practical crop recommendations for all seasons. 
 
-LOCATION ANALYSIS REQUIRED:
-- Study the specific climate of ${region} (temperature, rainfall patterns, humidity)
-- Consider local water availability and irrigation infrastructure  
-- Analyze soil type: ${soil_type} specifically in ${region} context
-- Review actual successful crops grown by farmers in ${region}
-- Consider proximity to markets, processing units, and transportation
-- Factor in local government schemes and subsidies available in ${region}
+IMPORTANT: NEVER use "N/A" or "Not applicable". Always provide suggestions with conditions.
 
-CRITICAL: Do NOT give generic recommendations. Focus on what ACTUALLY works in ${region}.
+REGION: ${region}
+SOIL TYPE: ${soil_type}
+RAINFALL: ${locationSpecificData.rainfall}
+IRRIGATION: ${locationSpecificData.irrigation}
+MAIN MARKETS: ${locationSpecificData.markets}
+SUCCESSFUL CROPS: ${locationSpecificData.successfulCrops}
 
-Format your response exactly as follows:
+MANDATORY RULES:
+1. For challenging seasons, suggest the BEST POSSIBLE crops with conditional profitability
+2. Always provide estimated profitability with conditions (e.g., "₹15,000-25,000 per acre IF adequate water is available")
+3. Include practical alternatives and risk mitigation strategies
+4. Mention when conditions are favorable vs unfavorable
+5. Suggest alternative land uses if crop cultivation is not viable
 
-**KHARIF SEASON (June-October)** - Monsoon crops for ${region}:
+Format exactly like this:
 
-**Crop 1:** [Most suitable crop for ${region}'s monsoon climate]
-- Reason 1: Specific to ${region}'s rainfall pattern and climate
-- Reason 2: Based on ${soil_type} soil success in ${region} area  
-- Reason 3: Market access and demand specific to ${region}
-- Estimated profitability: ₹[amount] per acre based on ${region} market rates
-- Post-harvest considerations: Storage and processing facilities available in ${region}
-- Weather requirement: Matches ${region}'s monsoon conditions
-- Water requirement: [low/medium/high] - suitable for ${region}'s water availability
-- Pest and disease resistance: Common issues in ${region} and solutions
-- Climate resilience: How it handles ${region}'s specific weather challenges
+Kharif Season (June-October):
+**Crop 1:** ${locationSpecificData.kharifCrops[0]}
+Reason 1: [Specific advantage for ${region}]
+Reason 2: [Market opportunity in ${locationSpecificData.markets}]
+Reason 3: [Soil/climate suitability for ${region}]
+Estimated profitability: ₹[amount] per acre (with conditions if any)
+Post-harvest considerations: [Storage/processing options in ${region}]
+Weather requirement: [What weather ${region} needs for this crop]
+Pest and disease resistance: [Prevention strategies for ${region}]
+Climate resilience: [How it handles ${region}'s climate challenges]
+Water requirement: [Specific water needs for ${region} conditions]
 
-**Crop 2:** [Second best option for ${region}]
-[Same detailed format...]
+**Crop 2:** ${locationSpecificData.kharifCrops[1]}
+[Complete same format - no shortcuts]
 
-**Crop 3:** [Third option for ${region}]  
-[Same detailed format...]
+**Crop 3:** ${locationSpecificData.kharifCrops[2]}
+[Complete same format - no shortcuts]
 
-**RABI SEASON (November-March)** - Winter crops for ${region}:
+Rabi Season (November-March):
+**Crop 4:** ${locationSpecificData.rabiCrops[0]}
+[Complete detailed format]
 
-**Crop 4:** [Best winter crop for ${region}'s climate]
-[Detailed analysis specific to ${region}...]
+**Crop 5:** ${locationSpecificData.rabiCrops[1]}
+[Complete detailed format]
 
-**Crop 5:** [Second winter option for ${region}]
-[Detailed analysis specific to ${region}...]
+**Crop 6:** ${locationSpecificData.rabiCrops[2]}
+[Complete detailed format]
 
-**Crop 6:** [Third winter option for ${region}]
-[Detailed analysis specific to ${region}...]
+Zaid Season (April-June):
+**Crop 7:** ${locationSpecificData.zaidCrops[0]}
+Reason 1: [Why this works in ${region}'s summer]
+Reason 2: [Market demand during summer in ${region}]
+Reason 3: [Water/infrastructure advantage in ${region}]
+Estimated profitability: ₹[amount] per acre (CONDITIONS: mention water, infrastructure, or market requirements)
+Post-harvest considerations: [Summer storage/processing in ${region}]
+Weather requirement: [Summer weather suitability for ${region}]
+Pest and disease resistance: [Summer pest management in ${region}]
+Climate resilience: [Heat tolerance for ${region} conditions]
+Water requirement: [Critical water needs - mention if challenging]
 
-**ZAID SEASON (April-June)** - Summer crops for ${region}:
+**Crop 8:** ${locationSpecificData.zaidCrops[1]}
+[Complete format with CONDITIONS mentioned]
 
-**Crop 7:** [Summer crop suitable for ${region}'s heat]
-[Detailed analysis specific to ${region}...]
+**Crop 9:** ${locationSpecificData.zaidCrops[2]}
+[Complete format with CONDITIONS mentioned]
 
-**Crop 8:** [Second summer option for ${region}]
-[Detailed analysis specific to ${region}...]
+CRITICAL: For difficult seasons like Zaid in arid regions, suggest:
+- Fodder crops for livestock (always profitable)
+- Kitchen gardens with drip irrigation
+- Land preparation activities
+- Alternative income (beekeeping, handicrafts)
+- Mention: "Profitability depends on water availability" or "Recommended only with assured irrigation"
 
-**Crop 9:** [Third summer option for ${region}]
-[Detailed analysis specific to ${region}...]
-
-MANDATORY LOCATION-SPECIFIC FACTORS:
-1. Use ACTUAL crop varieties that succeed in ${region}
-2. Consider ${region}'s specific rainfall (amount and timing)
-3. Factor in ${region}'s temperature ranges and extremes
-4. Include market proximity and transportation costs from ${region}
-5. Mention local processing units and storage facilities near ${region}
-6. Reference government schemes specifically available in ${region}
-7. Consider water scarcity/availability issues specific to ${region}
-8. Account for labor availability and costs in ${region}
-9. Include traditional crops that farmers in ${region} successfully grow
-10. Factor in climate change impacts specific to ${region} (drought/flood risks)
-
-AVOID: Generic advice that could apply anywhere. Focus on ${region}-specific agricultural reality.`;
+NEVER write N/A. Always provide practical guidance even for challenging conditions.`;
 
     try {
       // Check if API key is present - exactly like disease controller
