@@ -138,6 +138,7 @@ function toNum(x: unknown): number {
 
 class MSPService {
   private static instance: MSPService;
+  private memoryCache: Map<string, { data: any[], timestamp: number }> = new Map();
   static getInstance(): MSPService {
     if (!MSPService.instance) {
       MSPService.instance = new MSPService();
@@ -250,68 +251,19 @@ class MSPService {
       return [];
     }
 
-    const filters: Record<string, string> = {};
-    if (crop) {
-      // Map common crop names to OGD crop names for 2023-24 dataset
-      const cropMapping: Record<string, string> = {
-        'bajra': 'BAJRA',
-        'rice': 'PADDY (COMMON)',
-        'wheat': 'WHEAT', 
-        'cotton': 'COTTON',
-        'soybean': 'SOYABEAN',
-        'soyabean': 'SOYABEAN',
-        'gram': 'GRAM',
-        'barley': 'BARLEY',
-        'mustard': 'RAPESEED & MUSTARD',
-        'rapeseed': 'RAPESEED & MUSTARD',
-        'jowar': 'JOWAR',
-        'maize': 'MAIZE',
-        'arhar': 'ARHAR (TUR)',
-        'tur': 'ARHAR (TUR)',
-        'moong': 'MOONG',
-        'urad': 'URAD',
-        'groundnut': 'GROUNDNUT',
-        'sunflower': 'SUNFLOWER SEED',
-        'sesame': 'SESAMUM',
-        'sesamum': 'SESAMUM'
-      };
-      
-      const mappedCrop = cropMapping[crop.toLowerCase()] || crop.toUpperCase();
-      console.log(`🔄 Crop mapping: "${crop}" -> "${mappedCrop}"`);
-      
-      // Try filtering on _commodity field (exact government field name)
-      filters["_commodity"] = mappedCrop;
-    }
-    
-    console.log(`🔍 API Filters:`, filters);
+    // ALWAYS fetch all MSP data (no filters) - API filtering doesn't work reliably
+    console.log(`� Fetching all MSP data for client-side filtering...`);
 
     try {
+      // Fetch all MSP records without filters (more reliable)
       const rows = await ogdFetchAll<any>(OGD_MSP_PRICE_RESOURCE_ID, {
-        pageSize: 50,
-        filters,
+        pageSize: 30,
         maxPages: 1,
       });
       
       console.log(`✅ Successfully fetched ${rows.length} MSP records for 2023-24`);
       if (rows.length > 0) {
         console.log(`📄 Sample MSP record:`, JSON.stringify(rows[0], null, 2));
-      }
-      
-      if (crop && rows.length === 0) {
-        console.log(`⚠️ No records returned from API for crop filter: ${crop}`);
-        console.log(`🔄 Trying to fetch all data instead...`);
-        
-        // Fallback: fetch all data without filters
-        const allRows = await ogdFetchAll<any>(OGD_MSP_PRICE_RESOURCE_ID, {
-          pageSize: 50,
-          maxPages: 1,
-        });
-        console.log(`📊 All data fetched: ${allRows.length} records`);
-        
-        if (allRows.length > 0) {
-          rows.length = 0; // Clear the empty array
-          rows.push(...allRows); // Add all records for client-side filtering
-        }
       }
 
       // Map the API data with correct field names for 2023-24 MSP prices
@@ -331,21 +283,52 @@ class MSPService {
 
       let validData = mappedData.filter(item => item.msp > 0);
       
-      // If crop filter was specified, also filter client-side as fallback
+      // Client-side filtering (since API filtering doesn't work reliably)
       if (crop && validData.length > 0) {
         const cropLower = crop.toLowerCase();
+        console.log(`🔍 Filtering ${validData.length} records for crop: "${crop}"`);
+        
+        // Enhanced crop matching with multiple strategies
         const clientFiltered = validData.filter(item => {
           const itemCrop = (item.crop || item.commodity || '').toLowerCase();
-          return itemCrop.includes(cropLower) || 
-                 cropLower.includes(itemCrop) ||
-                 itemCrop === cropLower;
+          
+          // Strategy 1: Exact match
+          if (itemCrop === cropLower) return true;
+          
+          // Strategy 2: Contains match
+          if (itemCrop.includes(cropLower) || cropLower.includes(itemCrop)) return true;
+          
+          // Strategy 3: Handle common variations
+          const variations: Record<string, string[]> = {
+            'jowar': ['jowar', 'sorghum'],
+            'bajra': ['bajra', 'pearl millet'],
+            'arhar': ['arhar', 'tur', 'pigeon pea'],
+            'tur': ['tur', 'arhar', 'pigeon pea'],
+            'mustard': ['mustard', 'rapeseed', 'rapeseed & mustard'],
+            'rapeseed': ['rapeseed', 'mustard', 'rapeseed & mustard'],
+            'soybean': ['soybean', 'soyabean', 'soyabeen'],
+            'soyabean': ['soyabean', 'soybean', 'soyabeen'],
+            'rice': ['rice', 'paddy'],
+            'paddy': ['paddy', 'rice'],
+            'groundnut': ['groundnut', 'peanut'],
+            'sunflower': ['sunflower', 'sunflower seed'],
+            'sesame': ['sesame', 'sesamum', 'til'],
+            'sesamum': ['sesamum', 'sesame', 'til']
+          };
+          
+          const searchVariations = variations[cropLower] || [cropLower];
+          return searchVariations.some(variant => 
+            itemCrop.includes(variant) || variant.includes(itemCrop)
+          );
         });
         
         if (clientFiltered.length > 0) {
           validData = clientFiltered;
           console.log(`🎯 Client-side filtered to ${validData.length} records for crop: ${crop}`);
+          console.log(`📋 Found crops: ${clientFiltered.map(v => v.crop).join(', ')}`);
         } else {
-          console.log(`⚠️ No matches found for crop: ${crop}. Available crops: ${validData.map(v => v.crop).slice(0, 5).join(', ')}...`);
+          console.log(`⚠️ No matches found for crop: ${crop}`);
+          console.log(`📋 Available crops: ${validData.map(v => v.crop).slice(0, 10).join(', ')}...`);
         }
       }
       
@@ -615,40 +598,29 @@ class MSPService {
   async fetchComprehensiveMSPData(crop?: string, state?: string): Promise<any[]> {
     const out: any[] = [];
 
-    // 0) OGD MSP Prices 2023-24 (primary - latest MSP data)
+    // ONLY fetch OGD MSP Prices 2023-24 (fastest and most reliable)
     try {
       const ogdMSP = await this.fetchFromOGDMSPPrices(crop);
       if (ogdMSP.length) {
         out.push(...ogdMSP);
         console.log(`✅ Added ${ogdMSP.length} records from OGD MSP Prices 2023-24`);
+        return out; // Return immediately if we have MSP data
       }
     } catch (e: any) {
       console.warn("OGD MSP Prices 2023-24 fetch failed:", e.message);
     }
 
-    // 1) OGD MSP Procurement (secondary - for historical data)
-    try {
-      const ogd = await this.fetchFromOGDMSP(crop, state);
-      if (ogd.length) out.push(...ogd);
-    } catch (e: any) {
-      console.warn("OGD MSP fetch failed:", e.message);
-    }
+    // Skip slow APIs - only use fast MSP data
+    console.log(`⚡ Using only OGD MSP 2023-24 data for better performance`);
 
-    // 2) AgMarkNet (best‑effort)
-    try {
-      const ag = await this.fetchFromAgMarkNet(crop, state);
-      if (ag.length) out.push(...ag);
-      await new Promise((r) => setTimeout(r, GOVERNMENT_API_CONFIG.RATE_LIMIT_DELAY));
-    } catch (e: any) {
-      console.warn("AgMarkNet fetch failed:", e.message);
-    }
-
-    // 3) eNAM (best‑effort)
-    try {
-      const en = await this.fetchFromENAM(crop, state);
-      if (en.length) out.push(...en);
-    } catch (e: any) {
-      console.warn("eNAM fetch failed:", e.message);
+    // Fallback: Only if MSP data completely fails, try one more source
+    if (out.length === 0) {
+      try {
+        const ogd = await this.fetchFromOGDMSP(crop, state);
+        if (ogd.length) out.push(...ogd);
+      } catch (e: any) {
+        console.warn("OGD MSP backup fetch failed:", e.message);
+      }
     }
 
     // de‑dup
@@ -706,28 +678,61 @@ class MSPService {
     console.log(`🔑 Cache key: ${cacheKey}`);
     
     try {
-      // Temporarily skip cache for debugging crop filtering
-      const cached = null; // await redisClient.get(cacheKey);
-      if (cached) {
-        console.log(`📦 Found cached data for key: ${cacheKey}`);
-        return JSON.parse(cached);
-      }
+      // TEMPORARILY SKIP CACHE for debugging - force fresh data
+      console.log(`🚫 Skipping cache for debugging - forcing fresh fetch`);
+      
+      // Clear old cache entries
+      this.memoryCache.delete(cacheKey);
+      await redisClient.del(cacheKey);
 
-      console.log(`🔍 No cache found, fetching fresh data for crop: ${crop}`);
+      // // Check memory cache first (fastest)
+      // const memCache = this.memoryCache.get(cacheKey);
+      // if (memCache && (Date.now() - memCache.timestamp) < 300000) { // 5 minutes
+      //   console.log(`⚡ Found in-memory cache for: ${cacheKey}`);
+      //   return memCache.data;
+      // }
+
+      // // Check Redis cache 
+      // const cached = await redisClient.get(cacheKey);
+      // if (cached) {
+      //   console.log(`📦 Found Redis cached data for key: ${cacheKey}`);
+      //   const data = JSON.parse(cached);
+      //   this.memoryCache.set(cacheKey, { data, timestamp: Date.now() });
+      //   return data;
+      // }
+
+      console.log(`🔍 Fetching fresh data for crop: ${crop}`);
       const raw = await this.fetchComprehensiveMSPData(crop, state);
       console.log(`📊 Raw data fetched: ${raw.length} records`);
+      
+      if (raw.length === 0) {
+        console.log(`❌ No raw data received from API - check government API status`);
+        return [];
+      }
       
       const processed = this.processMSPData(raw);
       console.log(`⚙️ Processed data: ${processed.length} records`);
 
       let finalData = processed;
       if (season) {
+        const beforeFilter = finalData.length;
         finalData = processed.filter(
           (x) => x.season && x.season.toLowerCase().includes(season.toLowerCase())
         );
+        console.log(`🗓️ Season filter: ${beforeFilter} -> ${finalData.length} records`);
       }
 
-      await redisClient.setEx(cacheKey, 3600, JSON.stringify(finalData));
+      console.log(`✅ Final data to return: ${finalData.length} records`);
+      if (finalData.length > 0) {
+        console.log(`📄 Sample final record:`, finalData[0]);
+      }
+
+      // Cache for 2 hours for better performance (MSP data doesn't change frequently)
+      await redisClient.setEx(cacheKey, 7200, JSON.stringify(finalData));
+      
+      // Also cache in memory for super fast access
+      this.memoryCache.set(cacheKey, { data: finalData, timestamp: Date.now() });
+      
       return finalData;
     } catch (e) {
       console.error("getMSPData error:", e);
